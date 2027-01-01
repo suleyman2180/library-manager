@@ -5,6 +5,7 @@ on:
   push:
     branches:
       - main
+      - handoff/**
 
 jobs:
   lint:
@@ -19,3 +20,38 @@ jobs:
         run: php -l api.php && php -l db.php && php -l backup.php
       - name: Check JavaScript syntax
         run: node --check js/app.js && node --check js/record-manager.js
+
+  integration:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    services:
+      mariadb:
+        image: mariadb:11.8
+        env:
+          MARIADB_ROOT_PASSWORD: fixture-root-only
+          MARIADB_DATABASE: fihrist_ci_test
+          MARIADB_USER: fihrist_ci_test
+          MARIADB_PASSWORD: fixture-db-only
+        ports:
+          - 3306/tcp
+        options: >-
+          --health-cmd="healthcheck.sh --connect --innodb_initialized"
+          --health-interval=5s --health-timeout=5s --health-retries=30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          extensions: pdo_mysql
+      - name: Synthetic API integration tests
+        env:
+          DB_HOST: 127.0.0.1
+          DB_PORT: ${{ job.services.mariadb.ports[3306] }}
+          DB_NAME: fihrist_ci_test
+          DB_USER: fihrist_ci_test
+          DB_PASS: fixture-db-only
+        run: timeout 180 python3 tests/api_integration.py
