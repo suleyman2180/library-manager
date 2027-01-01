@@ -1,8 +1,8 @@
 # 📚 Fihrist - Kütüphane Yönetim Sistemi
 
 [![Lisans: MIT](https://img.shields.io/badge/Lisans-MIT-blue.svg)](LICENSE)
-[![PHP](https://img.shields.io/badge/PHP-7.4%20%7C%208.x-777bb4.svg?logo=php&logoColor=white)](https://www.php.net/)
-[![MySQL](https://img.shields.io/badge/MySQL-5.7%20%7C%208.0-4479A1.svg?logo=mysql&logoColor=white)](https://www.mysql.com/)
+[![PHP](https://img.shields.io/badge/PHP-8.2%20lint%20%7C%208.3%20test-777bb4.svg?logo=php&logoColor=white)](https://www.php.net/)
+[![MariaDB](https://img.shields.io/badge/MariaDB-11.8%20test-4479A1.svg?logo=mariadb&logoColor=white)](https://mariadb.org/)
 [![Tailwind CSS](https://img.shields.io/badge/Tailwind-CSS-38B2AC.svg?logo=tailwind-css&logoColor=white)](https://tailwindcss.com/)
 [![Gemini AI](https://img.shields.io/badge/AI-Google%20Gemini-orange.svg)]()
 
@@ -38,7 +38,7 @@
 library-manager/
 ├── api.php             # RESTful API, oturum yönetimi, Gemini AI & ISBN arama servisleri
 ├── db.php              # PDO veritabanı bağlantısı, şema kurulumu (db_init)
-├── config.php          # MySQL ve cPanel veritabanı bağlantı ayarları
+├── config.php          # Yerel olarak oluşturulan ve Git dışında tutulan bağlantı ayarları
 ├── migrate.php         # Eski JSON verilerini MySQL'e aktarma aracı (otomatik kilitli)
 ├── index.html          # Semantik ve modülerleştirilmiş ana HTML arayüzü
 ├── css/
@@ -54,10 +54,10 @@ library-manager/
 ## 🚀 Kurulum Rehberi
 
 ### 1. Dosyaları Sunucuya Yükleme
-Projeyi sunucunuzun (cPanel `public_html`, Apache veya Nginx `www`) dizinine yükleyin.
+Projeyi sunucunuzun (cPanel `public_html`, Apache veya Nginx `www`) dizinine yükleyin. Bu devir için doğrulanmış çalışma ortamı PHP 8.3 + PDO MySQL sürücüsü ve MariaDB 11.8.10'dur; PHP 8.2 sözdizimi de CI tarafından denetlenir. MySQL bağlantı biçimi kullanılmakla birlikte MySQL 5.7/8.0, PHP 7.4 ve canlı cPanel ortamı bu sürümde uçtan uca test edilmemiştir. Yeni kurulumda desteklenen PHP sürümü ve doğrulanmış MariaDB ortamı önerilir; farklı sürüme geçmeden ayrı test ortamında doğrulayın.
 
 ### 2. Veritabanı Yapılandırması (`config.php`)
-`config.php` dosyasını açarak MySQL bilgilerinizi tanımlayın:
+Git deposunda olmayan yerel `config.php` dosyasını oluşturup MySQL/MariaDB bilgilerinizi tanımlayın:
 
 ```php
 <?php
@@ -92,17 +92,43 @@ return [
 | `POST` | `login` | Kullanıcı girişi ve güvenli oturum başlatma |
 | `GET` | `logout` | Oturumu sonlandırma |
 | `GET` | `get` | Tüm kitap, üye ve ödünç verilerini getirme (varsayılan şifre kontrolü ile) |
-| `POST` | `book_add` | Yeni bir kitap kaydı ekleme |
+| `POST` | `book_add` | Yeni bir kitap kaydı ekleme (mevcut ve toplam stok eşit) |
+| `POST` | `book_batch` | ISBN bazlı toplu katalog ekleme veya stok artırma; işlem kimliğiyle tekrar güvenliği |
 | `POST` | `book_update` | Mevcut bir kitabı güncelleme |
 | `POST` | `book_delete` | Kitabı silme (ödünçte değilse) |
 | `POST` | `member_add` | Yeni üye ekleme |
 | `POST` | `member_update` | Üye güncelleme |
 | `POST` | `member_delete` | Üyeyi silme (üzerinde kitap yoksa) |
 | `POST` | `loan_create` | Ödünç verme (stok kontrolü ile) |
-| `POST` | `loan_return` | Kitabı iade alma |
+| `POST` | `loan_return` | Kitabı iade alma; tekrarında stok değişmez |
+| `POST` | `loan_extend` | Beklenen iade tarihi eşleşirse 7 gün uzatma |
+| `POST` | `loan_update` | Ödünç tarihlerini düzenleme |
+| `POST` | `loan_delete` | İade edilmiş ödüncü çöp kutusuna taşıma |
+| `GET` | `trash_list` | Çöp kutusunu listeleme |
+| `POST` | `trash_restore` | Kayıt ve yedek çakışmasını kontrol ederek geri yükleme |
+| `POST` | `save` | Yalnızca ayarları ve temayı kaydetme |
 | `GET` | `report` | Ödünç geçmişini CSV olarak indirme (yönetici) |
 | `GET` | `backup` | JSON yedeği indirme (yönetici) |
 | `GET` | `isbn` | ISBN numarasına göre AI ve katalog sorgulama |
+
+---
+
+## Veri tutarlılığı ve güncelleme notu
+
+- Kitap, üye ve ödünç kayıtları artık tekil API işlemleriyle güncellenir. İstemci başarılı işlemden sonra sunucudaki kayıtları tekrar alır; eski bir sekmenin tüm katalog/üye/ödünç listesini yeniden göndermesi **409** yanıtıyla reddedilir.
+- `book_batch` en çok 500 öğe kabul eder. Her öğede `title`, `isbn` ve pozitif tam sayı `quantity` bulunur; yazar, kategori vb. alanlar eklenebilir. `mode: "add"` mevcut ISBN'in miktarını artırır, `mode: "skip"` mevcut ISBN'i atlar. Aynı 32 haneli rastgele onaltılık `operationId` ve aynı içerikle tekrar gönderim önceki sonucu döndürür; farklı içerik aynı kimlikle 409 alır. İşlem sonucu kaydı veritabanında tutulur; istemci, aynı sayfa açıkken yanıt kaybında kimliği yeniden kullanır.
+- Eski sekmeleri güncellemeden sonra yeniden yükleyin; silmeler tekil olarak çöp kutusuna yapılır. `save` yoluyla toplu kayıt silme desteklenmez.
+- Şema değişikliği gerekmez; `migrate.php` eski JSON yedeğini taşıyan ayrı ve tek seferlik araç olarak kalır. Canlı sunucuda test etmeden önce veritabanı yedeği alın.
+
+## Test
+
+```sh
+php -l api.php && php -l db.php && php -l backup.php
+node --check js/app.js && node --check js/record-manager.js
+node --test tests/client.test.cjs
+```
+
+GitHub Actions, Linux/PHP ve Node.js yanında yalnızca test için oluşturulan MariaDB veritabanıyla `tests/api_integration.py` çalıştırır. Bu dosya yalnızca boş, yerel `fihrist_ci_test` adlı veritabanını ve aynı adlı kullanıcıyı kabul eder. Gerçek veritabanı, ISBN/AI hizmetleri veya üye verileri kullanılmaz. `CHROME_BIN` ayarlandığında gerçek başsız Chromium ile giriş, düzenleme/iptal, veri kalıcılığı ve çöp kutusu akışları da çalıştırılır; CDN grafik/stil bağımlılıkları bu işlev testinde yalıtılır. CI test ayarları `.github/workflows/lint.yml` içindedir.
 
 ---
 
