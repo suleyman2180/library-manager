@@ -112,6 +112,52 @@ if($a=='book_add'&&$post){
   out(201,['ok'=>1,'id'=>$id]);
 }
 
+// Import a batch without sending cached books, members or loan records.
+if($a==='book_batch'&&$post){
+  $items=$in['items']??null; $mode=$in['mode']??'add'; $operation=(string)($in['operationId']??'');
+  if(!is_array($items)||count($items)<1||count($items)>500||!in_array($mode,['add','skip'],true)||!preg_match('/^[a-f0-9]{32}$/D',$operation))
+    out(400,['ok'=>0,'err'=>'Geçerli toplu kayıt ve işlem kimliği gerekli (1-500 kitap)']);
+  foreach($items as $item){
+    if(!is_array($item))out(400,['ok'=>0,'err'=>'Kitap verisi geçersiz']);
+    $n=stock_integer($item['quantity']??null); $title=trim((string)($item['title']??'')); $isbn=trim((string)($item['isbn']??''));
+    if($title===''||$n===null||$n<1||$n>2147483647||strlen($isbn)>20)out(400,['ok'=>0,'err'=>'Kitap adı, ISBN uzunluğu ve pozitif miktarı kontrol edin']);
+  }
+  $key='book_batch:'.$operation;
+  $fingerprint=hash('sha256',json_encode([$mode,$items],JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR));
+  $pdo->beginTransaction();
+  try {
+    // Reserve the operation key in the same transaction as the stock changes.
+    try { $pdo->prepare('INSERT INTO kv (k,v) VALUES (?,?)')->execute([$key,'']); }
+    catch(PDOException $e){
+      if($e->getCode()!=='23000')throw $e;
+      $st=$pdo->prepare('SELECT v FROM kv WHERE k=? FOR UPDATE');$st->execute([$key]);
+      $record=json_decode((string)$st->fetchColumn(),true);
+      if(!is_array($record)||($record['fingerprint']??null)!==$fingerprint){$pdo->rollBack();out(409,['ok'=>0,'err'=>'İşlem kimliği farklı veriyle daha önce kullanılmış']);}
+      $pdo->commit();out(200,$record['result']);
+    }
+    $result=['ok'=>1,'added'=>0,'bumped'=>0,'skipped'=>0];
+    $find=$pdo->prepare('SELECT id,total_stock FROM books WHERE isbn=? ORDER BY id LIMIT 1 FOR UPDATE');
+    $borrowed=$pdo->prepare("SELECT COUNT(*) FROM loans WHERE book_id=? AND status IN ('ACTIVE','OVERDUE')");
+    $update=$pdo->prepare('UPDATE books SET total_stock=?,current_stock=? WHERE id=?');
+    $insert=$pdo->prepare('INSERT INTO books (id,pos,title,author,category,isbn,total_stock,current_stock,color,year,pages,publisher) VALUES (?,0,?,?,?,?,?,?,?,?,?,?)');
+    foreach($items as $item){
+      $isbn=trim((string)($item['isbn']??'')); $n=stock_integer($item['quantity']);
+      $existing=false; if($isbn!==''){$find->execute([$isbn]);$existing=$find->fetch();}
+      if($existing){
+        if($mode==='skip'){$result['skipped']++;continue;}
+        $total=(int)$existing['total_stock']+$n; $borrowed->execute([$existing['id']]);$active=(int)$borrowed->fetchColumn();
+        if($total<$active||$total>2147483647){$pdo->rollBack();out(400,['ok'=>0,'err'=>'Stok sınırı aşıldı veya mevcut ödünçlerle çakışıyor']);}
+        $update->execute([$total,$total-$active,$existing['id']]);$result['bumped']++;
+      }else{
+        $insert->execute([random_int(1000000000000,9000000000000000),trim((string)$item['title']),trim((string)($item['author']??'')),(string)($item['category']??'Genel'),$isbn,$n,$n,(string)($item['color']??'#0070f3'),(string)($item['year']??''),max(0,(int)($item['pages']??0)),(string)($item['publisher']??'')]);
+        $result['added']++;
+      }
+    }
+    kv_set($key,json_encode(['fingerprint'=>$fingerprint,'result'=>$result],JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR));
+    $pdo->commit();out(200,$result);
+  }catch(Throwable $e){if($pdo->inTransaction())$pdo->rollBack();throw $e;}
+}
+
 if($a=='book_update'&&$post){
   $id=(int)($in['id']??0);
   if(!$id)out(400,['ok'=>0,'err'=>'Kitap ID zorunludur']);

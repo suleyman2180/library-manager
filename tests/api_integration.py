@@ -159,6 +159,23 @@ class LibraryFlow(unittest.TestCase):
         self.assertEqual(len([x for x in data["l"] if x["id"] == first]), 1)
         self.assertEqual(data["b"][0]["currentStock"], 1)
         self.assertEqual(next(x for x in data["u"] if x["id"] == 201)["activeLoans"], 0)
+        # Batch/import behavior is server-authoritative and a failed batch is atomic.
+        item = {"isbn": "9780000000001", "title": "Test toplu kitap", "author": "Yazar", "quantity": 2}
+        first_batch = {"items": [item], "mode": "add", "operationId": "1" * 32}
+        first_result = self.call(admin, "book_batch", first_batch)
+        self.assertEqual((first_result["added"], first_result["bumped"]), (1, 0))
+        self.assertEqual(self.call(admin, "book_batch", first_batch), first_result)
+        other = dict(first_batch, operationId="2" * 32)
+        self.assertEqual(self.call(admin, "book_batch", other)["bumped"], 1)
+        skip = dict(first_batch, operationId="3" * 32, mode="skip")
+        self.assertEqual(self.call(admin, "book_batch", skip)["skipped"], 1)
+        invalid = {"items": [item, dict(item, quantity=0)], "mode": "add", "operationId": "4" * 32}
+        self.call(admin, "book_batch", invalid, expect=400)
+        self.call(admin, "book_batch", dict(first_batch, items=[dict(item, quantity=3)]), expect=409)
+        books = self.call(admin, "get")["b"]
+        imported = [b for b in books if b["isbn"] == item["isbn"]]
+        self.assertEqual(len(imported), 1)
+        self.assertEqual((imported[0]["totalStock"], imported[0]["currentStock"]), (4, 4))
 
 
 if __name__ == "__main__":
