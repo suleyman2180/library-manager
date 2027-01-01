@@ -401,20 +401,11 @@
         if (!result.ok) { showToast(result.j.err || 'İade işlemi tamamlanamadı.', 'error'); return; }
       } catch (err) { showToast('İade işlemi sunucuya kaydedilemedi.', 'error'); return; }
 
-      loan.status = 'RETURNED';
-      loan.returnDate = new Date().toISOString().split('T')[0];
-
-      // Restore book stock
-      const book = appState.books.find(b => b.id === loan.bookId);
-      if (book) book.currentStock = Math.min(book.totalStock, book.currentStock + 1);
-
-      // Restore member limit
-      const member = appState.members.find(m => m.id === loan.memberId);
-      if (member) member.activeLoans = Math.max(0, member.activeLoans - 1);
-
-      saveState();
-      renderLoansTable();
-      renderBooks();
+      // The API owns return idempotency and stock counts; use the committed rows.
+      if (!await refreshRecords()) {
+        showToast('İade kaydedildi; güncel liste alınamadı. Sayfayı yenileyin.', 'error');
+        return;
+      }
       showToast('Kitap başarıyla teslim alındı ve stok güncellendi.', 'success');
     }
 
@@ -1282,6 +1273,22 @@
       const x = await fetch('api.php?a=' + action, { ...J, body: JSON.stringify(body) });
       if (x.status === 401) { showLogin(); throw 0; }
       return { ok: x.ok, j: await x.json() };
+    }
+    async function refreshRecords() {
+      try {
+        const response = await fetch('api.php?a=get');
+        if (response.status === 401) { showLogin(); return false; }
+        if (!response.ok) return false;
+        const data = await response.json();
+        if (data.role !== 'admin' || !Array.isArray(data.b) || !Array.isArray(data.u) || !Array.isArray(data.l)) return false;
+        appState.books = data.b;
+        appState.members = data.u;
+        appState.loans = data.l;
+        normalize();
+        renderBooks(); renderMembers(); renderLoansTable();
+        updateMetrics(); fillCats(); refreshCharts();
+        return true;
+      } catch (e) { return false; }
     }
     function openAdminModal(id) {
       const a = admins.find(x => x.id === id);

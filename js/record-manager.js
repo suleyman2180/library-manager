@@ -16,7 +16,8 @@ async function deleteLoan(id) {
   try {
     const r = await api('loan_delete',{id});
     if (!r.ok) { showToast(r.j.err || 'Ödünç kaydı silinemedi.', 'error'); return; }
-    appState.loans = appState.loans.filter(x => String(x.id) !== String(id)); saveState(); renderLoansTable(); showToast('Ödünç kaydı çöp kutusuna taşındı.', 'success');
+    if (!await refreshRecords()) { showToast('Kayıt çöp kutusuna taşındı; listeyi yenileyin.', 'error'); return; }
+    showToast('Ödünç kaydı çöp kutusuna taşındı.', 'success');
   } catch(e) { showToast('Ödünç kaydı silinemedi.', 'error'); }
 }
 async function loadTrash() {

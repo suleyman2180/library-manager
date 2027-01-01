@@ -1,0 +1,78 @@
+const {test} = require('node:test');
+const assert = require('node:assert/strict');
+const vm = require('node:vm');
+const fs = require('node:fs');
+const path = require('node:path');
+const root = path.resolve(__dirname, '..');
+const app = fs.readFileSync(path.join(root, 'js/app.js'), 'utf8');
+const records = fs.readFileSync(path.join(root, 'js/record-manager.js'), 'utf8');
+
+function browser(initial, respond) {
+  const calls = [], toasts = [], elements = new Map();
+  const context = vm.createContext({
+    console, window: {}, confirm: () => true,
+    document: {
+      addEventListener() {},
+      getElementById(id) {
+        if (!elements.has(id)) elements.set(id, {value:'', textContent:'', classList:{contains:()=>false}});
+        return elements.get(id);
+      },
+      documentElement:{classList:{contains:()=>false}},
+    },
+    fetch: async (url, options) => {
+      const action = url.split('a=')[1];
+      const body = options?.body ? JSON.parse(options.body) : undefined;
+      calls.push({action,body});
+      const result = await respond(action,body);
+      return {ok:result.status < 400,status:result.status,json:async()=>structuredClone(result.data)};
+    },
+  });
+  vm.runInContext(app + '\n' + records, context);
+  context.initial = structuredClone(initial);
+  context.notify = (msg, kind) => toasts.push({msg,kind});
+  vm.runInContext(`
+    appState=initial;
+    showToast=notify;
+    updateMetrics=fillCats=refreshCharts=renderLoansTable=renderBooks=renderMembers=()=>{};
+    showLogin=()=>{};
+  `, context);
+  return {calls,toasts,context,elements, run:code=>vm.runInContext(code,context),
+          state:()=>JSON.parse(vm.runInContext('JSON.stringify(appState)',context))};
+}
+
+const initial = {
+  books:[{id:101,title:'Test',totalStock:3,currentStock:0}],
+  members:[{id:201,name:'Üye',activeLoans:2}],
+  loans:[{id:'LN-1',bookId:101,memberId:201,status:'ACTIVE'}],settings:{}
+};
+
+test('repeated return refreshes authoritative records and never writes a full snapshot', async () => {
+  const server = structuredClone(initial);
+  const page = browser(initial, async action=>{
+    if(action==='loan_return'){
+      if(server.loans[0].status!=='RETURNED'){
+        server.loans[0].status='RETURNED';server.loans[0].returnDate='2027-01-01';
+        server.books[0].currentStock=1;server.members[0].activeLoans=1;
+      }
+      return {status:200,data:{ok:1}};
+    }
+    if(action==='get')return {status:200,data:{role:'admin',b:server.books,u:server.members,l:server.loans}};
+    return {status:200,data:{ok:1}};
+  });
+  await page.run("returnBookLoan('LN-1')");
+  await page.run("returnBookLoan('LN-1')");
+  assert.equal(page.state().books[0].currentStock,1);
+  assert.equal(page.state().members[0].activeLoans,1);
+  assert.equal(page.state().loans[0].returnDate,'2027-01-01');
+  assert.equal(page.calls.filter(c=>c.action==='save').length,0);
+  assert.ok(page.calls.some(c=>c.action==='get'));
+});
+
+test('deleting a returned loan never writes the cached record collection back',async()=>{
+  const state=structuredClone(initial);
+  state.loans[0].status='RETURNED';
+  const page=browser(state, async action=>({status:200,data:action==='get'?{role:'admin',b:state.books,u:state.members,l:[]}:{ok:1}}));
+  await page.run("deleteLoan('LN-1')");
+  assert.equal(page.state().loans.length,0);
+  assert.deepEqual(page.calls.map(c=>c.action),['loan_delete','get']);
+});

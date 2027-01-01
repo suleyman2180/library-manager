@@ -20,6 +20,8 @@ jobs:
         run: php -l api.php && php -l db.php && php -l backup.php
       - name: Check JavaScript syntax
         run: node --check js/app.js && node --check js/record-manager.js
+      - name: Test record management client behavior
+        run: node --test tests/client.test.cjs
 
   integration:
     runs-on: ubuntu-24.04
