@@ -10,7 +10,7 @@ const records = fs.readFileSync(path.join(root, 'js/record-manager.js'), 'utf8')
 function browser(initial, respond) {
   const calls = [], toasts = [], elements = new Map();
   const context = vm.createContext({
-    console, window: {}, confirm: () => true,
+    console, window: {}, confirm: () => true, crypto:require('node:crypto').webcrypto,
     document: {
       addEventListener() {},
       getElementById(id) {
@@ -92,4 +92,22 @@ test('a returned loan with a refresh failure gets no local increment or snapshot
   assert.equal(page.state().books[0].currentStock,0);
   assert.ok(page.toasts.some(t=>t.kind==='error'&&t.msg.includes('İade kaydedildi')));
   assert.deepEqual(page.calls.map(c=>c.action),['loan_return','get']);
+});
+
+test('catalog batch uses quantity-only payload and retries a lost response with its original operation id',async()=>{
+  let attempts=0;
+  const page=browser(initial,async action=>{
+    if(action==='book_batch' && ++attempts===1)throw new Error('lost acknowledgement');
+    return {status:200,data:action==='get'?{role:'admin',b:initial.books,u:initial.members,l:initial.loans}:{ok:1,added:1,bumped:0,skipped:0}};
+  });
+  const input="[{isbn:'9780000000001',title:'Test kitap',quantity:2}]";
+  assert.equal(await page.run("submitBookBatch("+input+",'add')"),null);
+  const result=await page.run("submitBookBatch("+input+",'add')");
+  assert.equal(result.added,1);
+  const batches=page.calls.filter(c=>c.action==='book_batch');
+  assert.equal(batches.length,2);
+  assert.deepEqual(batches[0].body,batches[1].body);
+  assert.match(batches[0].body.operationId,/^[a-f0-9]{32}$/);
+  assert.equal(batches[0].body.items[0].quantity,2);
+  assert.equal(page.calls.some(c=>c.action==='save'),false);
 });

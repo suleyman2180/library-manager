@@ -661,17 +661,16 @@
     }
     function pubTick(isbn, on) { on ? pubSel.add(isbn) : pubSel.delete(isbn); document.getElementById('pubCount').innerText = `${pubVisible().length} görünen · ${pubSel.size} seçili`; }
     function pubToggleAll(on) { pubVisible().forEach(b => on ? pubSel.add(b.isbn) : pubSel.delete(b.isbn)); pubRender(); }
-    function pubImport() {
-      let added = 0, dup = 0;
-      pubBooks.filter(b => pubSel.has(b.isbn)).forEach(b => {
-        if (appState.books.some(x => x.isbn === b.isbn)) { dup++; return; }
-        appState.books.unshift({ id: Date.now() + added, title: b.title || b.isbn, author: b.author || '', category: b.category || 'Genel', isbn: b.isbn, totalStock: 1, currentStock: 1, color: bookPal[Math.floor(Math.random() * bookPal.length)], year: b.year || '', pages: parseInt(b.pages) || 0, publisher: b.publisher || b.pubName || '' });
-        added++;
-      });
-      if (!added && !dup) { showToast('Önce kitap seçin.', 'error'); return; }
-      saveState(); renderBooks(); pubSel = new Set(); pubRender();
-      showToast(`${added} kitap eklendi${dup ? `, ${dup} tanesi zaten vardı` : ''}.`, 'success');
-      closeModal('modalPub');
+    async function pubImport() {
+      const items=pubBooks.filter(b=>pubSel.has(b.isbn)).map(b=>({
+        title:b.title || b.isbn,author:b.author || '',category:b.category || 'Genel',
+        isbn:b.isbn,quantity:1,year:b.year || '',pages:parseInt(b.pages)||0,publisher:b.publisher || b.pubName || ''
+      }));
+      if(!items.length){showToast('Önce kitap seçin.', 'error');return;}
+      const result=await submitBookBatch(items,'skip');
+      if(!result)return;
+      pubSel=new Set();pubRender();closeModal('modalPub');
+      if(result.refreshed)showToast(`${result.added} kitap eklendi, ${result.skipped} tanesi zaten vardı.`,'success');
     }
 
     // ---------- Barkod & Etiket Bastırma ----------
@@ -927,32 +926,34 @@
 
     async function bulkRun() {
       if (bulkBusy) return;
-      const vals = bulkValues();
-      if (!vals.length) { showToast('En az bir ISBN girin.', 'error'); return; }
-      const map = new Map(); vals.forEach(v => map.set(v, (map.get(v) || 0) + 1));
-      bulkBusy = true;
-      const btn = document.getElementById('bulkGo'), msg = document.getElementById('bulkMsg');
-      btn.disabled = true; document.querySelectorAll('.bulkIn').forEach(i => i.disabled = true);
-      let added = 0, bumped = 0; const adds = [], bumpedList = []; bulkFailed = [];
-      let k = 0;
-      for (const [isbn, n] of map) {
-        k++; msg.innerText = `${k}/${map.size} · aranıyor: ${isbn}`;
-        const old = appState.books.find(b => b.isbn === isbn) || adds.find(b => b.isbn === isbn);
-        if (old) { old.totalStock += n; old.currentStock += n; bumped++; bumpedList.push(old.title + ' (' + isbn + ')'); continue; }
-        if (isbn.length !== 10 && isbn.length !== 13) { bulkFailed.push({ isbn, n, why: 'Geçersiz ISBN uzunluğu' }); continue; }
-        const d = await fetchIsbn(isbn);
-        if (d && d !== 'ERR') {
-          adds.push({ id: Date.now() + k, title: d.title, author: d.author, category: d.category || 'Genel', isbn, totalStock: n, currentStock: n, color: bookPal[Math.floor(Math.random() * bookPal.length)], year: d.year, pages: d.pages || 0, publisher: d.publisher || '' });
-          added++;
-        } else { const pt = lastPartial[isbn]; bulkFailed.push({ isbn, n, why: d === 'ERR' ? 'Kaynaklara ulaşılamadı veya ISBN geçersiz' : (pt ? 'Kitap adı bulunamadı, yazın (yazar, yayınevi, yıl alındı)' : 'Kitap bulunamadı'), trace: lastTrace[isbn] || [], meta: pt ? { publisher: pt.publisher || '', pages: pt.pages || 0, year: pt.year || '', category: pt.category || '' } : null, author: pt ? (pt.author || '') : '' }); }
-        await sleep(1000);
-      }
-      adds.reverse().forEach(b => appState.books.unshift(b));
-      if (added || bumped) { saveState(); renderBooks(); }
-      bulkBusy = false;
-      msg.innerText = `${added} kitap eklendi${bumped ? `, ${bumped} kitap zaten katalogdaydı, adedi artırıldı: ${bumpedList.join('; ')}` : ''}${bulkFailed.length ? `, ${bulkFailed.length} ISBN bulunamadı.` : '.'}`;
-      if (!bulkFailed.length) { showToast(msg.innerText, 'success'); closeModal('modalBulk'); return; }
-      bulkShowFailed();
+      const vals=bulkValues();
+      if(!vals.length){showToast('En az bir ISBN girin.','error');return;}
+      const map=new Map(); vals.forEach(v=>map.set(v,(map.get(v)||0)+1));
+      bulkBusy=true;
+      const btn=document.getElementById('bulkGo'),msg=document.getElementById('bulkMsg');
+      btn.disabled=true;document.querySelectorAll('.bulkIn').forEach(i=>i.disabled=true);
+      const items=[];bulkFailed=[];let k=0;
+      try {
+        for(const [isbn,n] of map){
+          k++;msg.innerText=`${k}/${map.size} · aranıyor: ${isbn}`;
+          const old=appState.books.find(b=>b.isbn===isbn);
+          if(old){items.push({isbn,quantity:n,title:old.title||isbn,author:old.author||'',category:old.category||'Genel',year:old.year||'',pages:old.pages||0,publisher:old.publisher||''});continue;}
+          if(isbn.length!==10&&isbn.length!==13){bulkFailed.push({isbn,n,why:'Geçersiz ISBN uzunluğu'});continue;}
+          const d=await fetchIsbn(isbn);
+          if(d&&d!=='ERR'){
+            items.push({title:d.title,author:d.author,category:d.category||'Genel',isbn,quantity:n,year:d.year,pages:d.pages||0,publisher:d.publisher||''});
+          }else{
+            const pt=lastPartial[isbn];bulkFailed.push({isbn,n,why:d==='ERR'?'Kaynaklara ulaşılamadı veya ISBN geçersiz':(pt?'Kitap adı bulunamadı, yazın (yazar, yayınevi, yıl alındı)':'Kitap bulunamadı'),trace:lastTrace[isbn]||[],meta:pt?{publisher:pt.publisher||'',pages:pt.pages||0,year:pt.year||'',category:pt.category||''}:null,author:pt?(pt.author||''):''});
+          }
+          await sleep(1000);
+        }
+        const result=items.length?await submitBookBatch(items,'add'):{added:0,bumped:0,refreshed:true};
+        if(!result){msg.innerText='Kayıt doğrulanamadı. Aynı listeyi değiştirmeden tekrar deneyin.';return;}
+        msg.innerText=`${result.added} kitap eklendi, ${result.bumped} kitabın adedi artırıldı.${bulkFailed.length?` ${bulkFailed.length} ISBN bulunamadı.`:''}`;
+        if(!bulkFailed.length){if(result.refreshed)showToast(msg.innerText,'success');closeModal('modalBulk');return;}
+        bulkShowFailed();
+      }catch(e){showToast('Toplu kitap işlemi tamamlanamadı.','error');}
+      finally{bulkBusy=false;btn.disabled=false;document.querySelectorAll('.bulkIn').forEach(i=>i.disabled=false);}
     }
 
     function bulkShowFailed() {
@@ -994,16 +995,17 @@
       bulkFailed[i].meta = { publisher: b.publisher || '', pages: b.pages || 0, year: b.year || '', category: b.category || '' };
       document.getElementById('bf-c-' + i).innerHTML = ''; document.getElementById('bf-s-' + i).innerText = 'Seçildi ✓';
     }
-    function bulkSaveFailed() {
-      let n = 0, skipped = 0;
-      bulkFailed.forEach((f, i) => {
-        const t = document.getElementById('bf-t-' + i).value.trim();
-        if (!t) { skipped++; return; }
-        appState.books.unshift({ id: Date.now() + i, title: t, author: document.getElementById('bf-a-' + i).value.trim(), category: (f.meta && f.meta.category) || 'Genel', isbn: f.isbn, totalStock: f.n, currentStock: f.n, color: bookPal[Math.floor(Math.random() * bookPal.length)], year: (f.meta && f.meta.year) || '', pages: (f.meta && f.meta.pages) || 0, publisher: (f.meta && f.meta.publisher) || '' });
-        n++;
+    async function bulkSaveFailed() {
+      const items=[];let skipped=0;
+      bulkFailed.forEach((f,i)=>{
+        const t=document.getElementById('bf-t-'+i).value.trim();
+        if(!t){skipped++;return;}
+        items.push({title:t,author:document.getElementById('bf-a-'+i).value.trim(),category:(f.meta&&f.meta.category)||'Genel',isbn:f.isbn,quantity:f.n,year:(f.meta&&f.meta.year)||'',pages:(f.meta&&f.meta.pages)||0,publisher:(f.meta&&f.meta.publisher)||''});
       });
-      if (n) { saveState(); renderBooks(); }
-      showToast(`${n} kitap elle eklendi${skipped ? `, ${skipped} tanesi boş bırakıldı` : ''}.`, n ? 'success' : 'info');
+      if(!items.length){showToast('En az bir kitap adı girin.','error');return;}
+      const result=await submitBookBatch(items,'add');
+      if(!result)return;
+      if(result.refreshed)showToast(`${result.added} kitap eklendi, ${result.bumped} kitabın adedi artırıldı, ${skipped} boş satır.`,'success');
       closeModal('modalBulk');
     }
 
@@ -1027,30 +1029,21 @@
         document.getElementById('bookTitle').focus();
       }
     }
-    function handleSaveBook(e) {
+    async function handleSaveBook(e) {
       e.preventDefault();
-      const isbn = cleanIsbn();
-      if (!isbn || isbnDone !== isbn) { lookupIsbn(); return; }
-      const title = document.getElementById('bookTitle').value.trim();
-      if (!title) { showToast('Kitap adı gerekli.', 'error'); return; }
-      const n = Math.max(1, parseInt(document.getElementById('bookStock').value) || 1);
-      const old = appState.books.find(b => b.isbn === isbn);
-      if (old) {
-        old.totalStock += n; old.currentStock += n;
-        showToast(`"${old.title}" zaten vardı, adet ${n} artırıldı.`, 'success');
-      } else {
-        appState.books.unshift({
-          id: Date.now(), title, author: document.getElementById('bookAuthor').value.trim(),
-          category: document.getElementById('bookCategory').value.trim() || 'Genel', isbn,
-          totalStock: n, currentStock: n, color: bookPal[Math.floor(Math.random() * bookPal.length)],
-          year: document.getElementById('bookYear').value, pages: parseInt(document.getElementById('bookPages').value) || 0,
-          publisher: document.getElementById('bookPublisher').value
-        });
-        showToast(`"${title}" kataloğa eklendi.`, 'success');
-      }
-      saveState();
-      renderBooks();
+      const isbn=cleanIsbn();
+      if(!isbn||isbnDone!==isbn){lookupIsbn();return;}
+      const title=document.getElementById('bookTitle').value.trim(),quantity=Number(document.getElementById('bookStock').value);
+      if(!title||!Number.isInteger(quantity)||quantity<1){showToast('Kitap adı ve pozitif tam sayı adet gerekli.','error');return;}
+      const result=await submitBookBatch([{
+        title,author:document.getElementById('bookAuthor').value.trim(),
+        category:document.getElementById('bookCategory').value.trim()||'Genel',isbn,quantity,
+        year:document.getElementById('bookYear').value,pages:parseInt(document.getElementById('bookPages').value)||0,
+        publisher:document.getElementById('bookPublisher').value
+      }],'add');
+      if(!result)return;
       closeModal('modalAddBook');
+      if(result.refreshed)showToast(result.bumped?`"${title}" adedi ${quantity} artırıldı.`:`"${title}" kataloğa eklendi.`,'success');
     }
 
     async function deleteBook(bookId) {
@@ -1250,7 +1243,32 @@
     async function api(action, body) {
       const x = await fetch('api.php?a=' + action, { ...J, body: JSON.stringify(body) });
       if (x.status === 401) { showLogin(); throw 0; }
-      return { ok: x.ok, j: await x.json() };
+      return { ok: x.ok, status: x.status, j: await x.json() };
+    }
+    let pendingBookBatch=null, bookBatchBusy=false;
+    async function submitBookBatch(items,mode) {
+      if(bookBatchBusy)return null;
+      const signature=JSON.stringify({items,mode});
+      if(pendingBookBatch&&pendingBookBatch.signature!==signature){
+        showToast('Önce sonucu belirsiz kalan önceki kitap işlemini aynı bilgilerle tekrar deneyin.','error');return null;
+      }
+      bookBatchBusy=true;
+      try {
+        if(!pendingBookBatch){
+          const operationId=Array.from(crypto.getRandomValues(new Uint8Array(16)),x=>x.toString(16).padStart(2,'0')).join('');
+          pendingBookBatch={signature,body:{items,mode,operationId}};
+        }
+        const result=await api('book_batch',pendingBookBatch.body);
+        if(!result.ok){
+          if(result.status>=400&&result.status<500)pendingBookBatch=null;
+          showToast(result.j.err||'Kitap kaydı doğrulanamadı.','error');return null;
+        }
+        pendingBookBatch=null;
+        const refreshed=await refreshRecords();
+        if(!refreshed)showToast('Kitap işlemi kaydedildi; güncel liste için sayfayı yenileyin.','error');
+        return {...result.j,refreshed};
+      }catch(e){showToast('Yanıt alınamadı. Aynı işlemi tekrar deneyin; miktar iki kez eklenmez.','error');return null;}
+      finally{bookBatchBusy=false;}
     }
     async function refreshRecords() {
       try {
