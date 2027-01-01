@@ -76,3 +76,20 @@ test('deleting a returned loan never writes the cached record collection back',a
   assert.equal(page.state().loans.length,0);
   assert.deepEqual(page.calls.map(c=>c.action),['loan_delete','get']);
 });
+
+test('book and member deletions reload server rows without sending stale snapshots',async()=>{
+  const page = browser(initial, async action=>({status:200,data:action==='get'?{role:'admin',b:[],u:[],l:[]}:{ok:1}}));
+  await page.run("deleteBook(101)");
+  await page.run("deleteMember(201)");
+  assert.deepEqual(page.calls.map(c=>c.action),['book_delete','get','member_delete','get']);
+  assert.equal(page.state().books.length,0);
+  assert.equal(page.state().members.length,0);
+});
+
+test('a returned loan with a refresh failure gets no local increment or snapshot write',async()=>{
+  const page=browser(initial,async action=>action==='get'?{status:503,data:{ok:0}}:{status:200,data:{ok:1}});
+  await page.run("returnBookLoan('LN-1')");
+  assert.equal(page.state().books[0].currentStock,0);
+  assert.ok(page.toasts.some(t=>t.kind==='error'&&t.msg.includes('İade kaydedildi')));
+  assert.deepEqual(page.calls.map(c=>c.action),['loan_return','get']);
+});

@@ -1059,9 +1059,7 @@
         const result = await api('book_delete', { id: bookId });
         if (!result.ok) { showToast(result.j.err || 'Kitap silinemedi.', 'error'); return; }
       } catch (err) { showToast('Kitap silme işlemi sunucuya kaydedilemedi.', 'error'); return; }
-      appState.books = appState.books.filter(b => b.id !== bookId);
-      saveState();
-      renderBooks();
+      if (!await refreshRecords()) { showToast('Kitap silindi; güncel liste için sayfayı yenileyin.', 'error'); return; }
       showToast('Kitap katalogdan silindi.', 'info');
     }
 
@@ -1088,24 +1086,8 @@
         loanResult = await api('loan_create', { bookId, memberId, issueDate: document.getElementById('loanStartDate').value, dueDate: document.getElementById('loanDueDate').value });
         if (!loanResult.ok) { showToast(loanResult.j.err || 'Ödünç işlemi tamamlanamadı.', 'error'); return; }
       } catch (err) { showToast('Ödünç işlemi sunucuya kaydedilemedi.', 'error'); return; }
-      const newLoan = {
-        id: loanResult.j.id,
-        bookId,
-        memberId,
-        issueDate: document.getElementById('loanStartDate').value,
-        dueDate: document.getElementById('loanDueDate').value,
-        returnDate: null,
-        status: 'ACTIVE'
-      };
-
-      book.currentStock -= 1;
-      member.activeLoans += 1;
-
-      appState.loans.unshift(newLoan);
-      saveState();
-      renderLoansTable();
-      renderBooks();
       closeModal('modalLoanBook');
+      if (!await refreshRecords()) { showToast('Ödünç kaydedildi; güncel liste için sayfayı yenileyin.', 'error'); return; }
       showToast(`Kitap ${member.name} isimli üyeye teslim edildi.`, 'success');
     }
 
@@ -1128,12 +1110,10 @@
         if (!result.ok) { showToast(result.j.err || 'Üye oluşturulamadı.', 'error'); return; }
       } catch (err) { showToast('Üye kaydı sunucuya gönderilemedi.', 'error'); return; }
 
-      appState.members.unshift(newMember);
-      saveState();
-      renderMembers();
       closeModal('modalAddMember');
-      showToast(`${newMember.name} üye olarak kaydedildi.`, 'success');
       document.getElementById('formAddMember').reset();
+      if (!await refreshRecords()) { showToast('Üye kaydedildi; güncel liste için sayfayı yenileyin.', 'error'); return; }
+      showToast(`${newMember.name} üye olarak kaydedildi.`, 'success');
     }
 
     async function deleteMember(memberId) {
@@ -1142,9 +1122,7 @@
         const result = await api('member_delete', { id: memberId });
         if (!result.ok) { showToast(result.j.err || 'Üye silinemedi.', 'error'); return; }
       } catch (err) { showToast('Üye silme işlemi sunucuya kaydedilemedi.', 'error'); return; }
-      appState.members = appState.members.filter(m => m.id !== memberId);
-      saveState();
-      renderMembers();
+      if (!await refreshRecords()) { showToast('Üye silindi; güncel liste için sayfayı yenileyin.', 'error'); return; }
       showToast('Üye kaydı silindi.', 'info');
     }
 
@@ -1499,9 +1477,9 @@
       try {
         const r = await api('book_update', {id,title,author,category,isbn,totalStock,publisher,year,pages,color,extra});
         if (!r.ok) { error.textContent = r.j.err || 'Kitap güncellenemedi.'; return; }
-        for (const k of Object.keys(b)) if (!BOOK_EDIT_FIELDS.includes(k)) delete b[k];
-        Object.assign(b, extra, {id:b.id,title,author,category,isbn,totalStock,currentStock:r.j.currentStock,publisher,year,pages,color});
-        closeModal('modalEditBook'); saveState(); renderBooks(); renderLoansTable(); showToast('Kitap bilgileri kaydedildi.', 'success');
+        closeModal('modalEditBook');
+        if (!await refreshRecords()) { showToast('Kitap kaydedildi; güncel liste için sayfayı yenileyin.', 'error'); return; }
+        showToast('Kitap bilgileri kaydedildi.', 'success');
       } catch(e) { error.textContent = 'Sunucuya ulaşılamadı; değişiklikler kaydedilmedi.'; }
     }
     function editMember(id) {
@@ -1535,9 +1513,10 @@
       try {
         const r = await api('member_update', {id:m.id,name,email,phone,role,username,password});
         if (!r.ok) { error.textContent = r.j.err || 'Üye güncellenemedi.'; return; }
-        Object.assign(m,{name,email,phone,role,username});
         document.getElementById('editMemberPassword').value = '';
-        closeModal('modalEditMember'); saveState(); renderMembers(); showToast('Üye bilgileri kaydedildi.', 'success');
+        closeModal('modalEditMember');
+        if (!await refreshRecords()) { showToast('Üye kaydedildi; güncel liste için sayfayı yenileyin.', 'error'); return; }
+        showToast('Üye bilgileri kaydedildi.', 'success');
       } catch(e) { error.textContent = 'Sunucuya ulaşılamadı; değişiklikler kaydedilmedi.'; }
     }
     window.editBook = editBook;
