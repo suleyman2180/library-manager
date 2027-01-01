@@ -92,17 +92,43 @@ return [
 | `POST` | `login` | Kullanıcı girişi ve güvenli oturum başlatma |
 | `GET` | `logout` | Oturumu sonlandırma |
 | `GET` | `get` | Tüm kitap, üye ve ödünç verilerini getirme (varsayılan şifre kontrolü ile) |
-| `POST` | `book_add` | Yeni bir kitap kaydı ekleme |
+| `POST` | `book_add` | Yeni bir kitap kaydı ekleme (mevcut ve toplam stok eşit) |
+| `POST` | `book_batch` | ISBN bazlı toplu katalog ekleme veya stok artırma; işlem kimliğiyle tekrar güvenliği |
 | `POST` | `book_update` | Mevcut bir kitabı güncelleme |
 | `POST` | `book_delete` | Kitabı silme (ödünçte değilse) |
 | `POST` | `member_add` | Yeni üye ekleme |
 | `POST` | `member_update` | Üye güncelleme |
 | `POST` | `member_delete` | Üyeyi silme (üzerinde kitap yoksa) |
 | `POST` | `loan_create` | Ödünç verme (stok kontrolü ile) |
-| `POST` | `loan_return` | Kitabı iade alma |
+| `POST` | `loan_return` | Kitabı iade alma; tekrarında stok değişmez |
+| `POST` | `loan_extend` | Beklenen iade tarihi eşleşirse 7 gün uzatma |
+| `POST` | `loan_update` | Ödünç tarihlerini düzenleme |
+| `POST` | `loan_delete` | İade edilmiş ödüncü çöp kutusuna taşıma |
+| `GET` | `trash_list` | Çöp kutusunu listeleme |
+| `POST` | `trash_restore` | Kayıt ve yedek çakışmasını kontrol ederek geri yükleme |
+| `POST` | `save` | Yalnızca ayarları ve temayı kaydetme |
 | `GET` | `report` | Ödünç geçmişini CSV olarak indirme (yönetici) |
 | `GET` | `backup` | JSON yedeği indirme (yönetici) |
 | `GET` | `isbn` | ISBN numarasına göre AI ve katalog sorgulama |
+
+---
+
+## Veri tutarlılığı ve güncelleme notu
+
+- Kitap, üye ve ödünç kayıtları artık tekil API işlemleriyle güncellenir. İstemci başarılı işlemden sonra sunucudaki kayıtları tekrar alır; eski bir sekmenin tüm katalog/üye/ödünç listesini yeniden göndermesi **409** yanıtıyla reddedilir.
+- `book_batch` en çok 500 öğe kabul eder. Her öğede `title`, `isbn` ve pozitif tam sayı `quantity` bulunur; yazar, kategori vb. alanlar eklenebilir. `mode: "add"` mevcut ISBN'in miktarını artırır, `mode: "skip"` mevcut ISBN'i atlar. Aynı 32 haneli rastgele onaltılık `operationId` ve aynı içerikle tekrar gönderim önceki sonucu döndürür; farklı içerik aynı kimlikle 409 alır. İşlem sonucu kaydı veritabanında tutulur; istemci, aynı sayfa açıkken yanıt kaybında kimliği yeniden kullanır.
+- Eski sekmeleri güncellemeden sonra yeniden yükleyin; silmeler tekil olarak çöp kutusuna yapılır. `save` yoluyla toplu kayıt silme desteklenmez.
+- Şema değişikliği gerekmez; `migrate.php` eski JSON yedeğini taşıyan ayrı ve tek seferlik araç olarak kalır. Canlı sunucuda test etmeden önce veritabanı yedeği alın.
+
+## Test
+
+```sh
+php -l api.php && php -l db.php && php -l backup.php
+node --check js/app.js && node --check js/record-manager.js
+node --test tests/client.test.cjs
+```
+
+GitHub Actions, Linux/PHP ve Node.js yanında yalnızca test için oluşturulan MariaDB veritabanıyla `tests/api_integration.py` çalıştırır. Bu dosya yalnızca boş, yerel `fihrist_ci_test` adlı veritabanını ve aynı adlı kullanıcıyı kabul eder. Gerçek veritabanı, ISBN/AI hizmetleri veya üye verileri kullanılmaz. `CHROME_BIN` ayarlandığında gerçek başsız Chromium ile giriş, düzenleme/iptal, veri kalıcılığı ve çöp kutusu akışları da çalıştırılır; CDN grafik/stil bağımlılıkları bu işlev testinde yalıtılır. CI test ayarları `.github/workflows/lint.yml` içindedir.
 
 ---
 
