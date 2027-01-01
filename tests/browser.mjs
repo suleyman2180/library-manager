@@ -89,5 +89,8 @@ try {
   if(ws)ws.close();
   chrome.kill();
   await new Promise(r=>{if(chrome.exitCode!==null)r();else{chrome.once('exit',r);setTimeout(r,2000).unref();}});
-  fs.rmSync(profile,{recursive:true,force:true});
+  // Chrome's helper processes can briefly write their profile after the parent exits.
+  // A throwaway CI directory cleanup must not hide actual record-flow assertions.
+  try{fs.rmSync(profile,{recursive:true,force:true,maxRetries:10,retryDelay:150});}
+  catch(e){console.warn('Temporary Chrome profile cleanup deferred to the runner:',e.code);}
 }
