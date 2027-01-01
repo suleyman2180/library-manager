@@ -35,3 +35,8 @@ Onaylı devir dalında mevcut uygulamanın kitap, üye, ödünç ve çöp kutusu
 - Ek: Eski sekmelerin tüm kayıtları geri yazması engellendi. Kitap toplu ekleme miktarları işlemsel ve aynı işlem kimliğiyle yinelenebilir; deneme 2 + 2 stok = 4, aynı isteği tekrar gönderme ve atlama modu ek stok oluşturmadı.
 
 Kanıt: [53120615813 numaralı başarılı CI](https://github.com/suleyman2180/library-manager/actions/runs/53120615813), `cdf94d5a5f516909e8afbd4b7d6ed6cf748216db`. PHP/MariaDB 11.8.10 API entegrasyon grubu, 7 Node testi ve 8 açık Chromium kontrolü başarılıdır. Önceki tarayıcı çalışmasındaki geçici profil dizini temizleme hatası giderildi. Dış ISBN/Gemini, CDN stil ve grafik çizimi, fiziksel cihaz, canlı cPanel ve gerçek kullanıcı verileri sınanmadı. Toplu ekleme tekrar kimliği açık sayfada korunur; sayfa kapanırsa otomatik tekrar yapılmaz. Canlı geçişte yedek alınmalı ve eski sekmeler yenilenmeli. Gelecek oturumda tamamlanmış senaryoları sırf yeni commit için tekrarlamayın; açık kalan gerçek entegrasyon veya hata varsa ele alın.
+
+
+### Doğrulanmış çalışma ortamı
+
+README rozetleri ve kurulum notu gerçek kanıta göre düzeltildi. PHP 8.2 sözdizimi ve PHP 8.3/MariaDB 11.8.10 işlem entegrasyonu [CI 53120726604](https://github.com/suleyman2180/library-manager/actions/runs/53120726604) tarafından doğrulandı. PHP 7.4, MySQL 5.7/8.0 veya canlı cPanel uyumluluğu kanıtlanmış sayılmamalı; bu ortamlarda sentetik veritabanıyla ayrı test gerekir. `config.php` Git dışında yerel olarak oluşturulur. Bu belge güncellemesi canlı veriye veya çalışma koduna dokunmadı.

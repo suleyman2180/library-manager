@@ -1,8 +1,8 @@
 # 📚 Fihrist - Kütüphane Yönetim Sistemi
 
 [![Lisans: MIT](https://img.shields.io/badge/Lisans-MIT-blue.svg)](LICENSE)
-[![PHP](https://img.shields.io/badge/PHP-7.4%20%7C%208.x-777bb4.svg?logo=php&logoColor=white)](https://www.php.net/)
-[![MySQL](https://img.shields.io/badge/MySQL-5.7%20%7C%208.0-4479A1.svg?logo=mysql&logoColor=white)](https://www.mysql.com/)
+[![PHP](https://img.shields.io/badge/PHP-8.2%20lint%20%7C%208.3%20test-777bb4.svg?logo=php&logoColor=white)](https://www.php.net/)
+[![MariaDB](https://img.shields.io/badge/MariaDB-11.8%20test-4479A1.svg?logo=mariadb&logoColor=white)](https://mariadb.org/)
 [![Tailwind CSS](https://img.shields.io/badge/Tailwind-CSS-38B2AC.svg?logo=tailwind-css&logoColor=white)](https://tailwindcss.com/)
 [![Gemini AI](https://img.shields.io/badge/AI-Google%20Gemini-orange.svg)]()
 
@@ -38,7 +38,7 @@
 library-manager/
 ├── api.php             # RESTful API, oturum yönetimi, Gemini AI & ISBN arama servisleri
 ├── db.php              # PDO veritabanı bağlantısı, şema kurulumu (db_init)
-├── config.php          # MySQL ve cPanel veritabanı bağlantı ayarları
+├── config.php          # Yerel olarak oluşturulan ve Git dışında tutulan bağlantı ayarları
 ├── migrate.php         # Eski JSON verilerini MySQL'e aktarma aracı (otomatik kilitli)
 ├── index.html          # Semantik ve modülerleştirilmiş ana HTML arayüzü
 ├── css/
@@ -54,10 +54,10 @@ library-manager/
 ## 🚀 Kurulum Rehberi
 
 ### 1. Dosyaları Sunucuya Yükleme
-Projeyi sunucunuzun (cPanel `public_html`, Apache veya Nginx `www`) dizinine yükleyin.
+Projeyi sunucunuzun (cPanel `public_html`, Apache veya Nginx `www`) dizinine yükleyin. Bu devir için doğrulanmış çalışma ortamı PHP 8.3 + PDO MySQL sürücüsü ve MariaDB 11.8.10'dur; PHP 8.2 sözdizimi de CI tarafından denetlenir. MySQL bağlantı biçimi kullanılmakla birlikte MySQL 5.7/8.0, PHP 7.4 ve canlı cPanel ortamı bu sürümde uçtan uca test edilmemiştir. Yeni kurulumda desteklenen PHP sürümü ve doğrulanmış MariaDB ortamı önerilir; farklı sürüme geçmeden ayrı test ortamında doğrulayın.
 
 ### 2. Veritabanı Yapılandırması (`config.php`)
-`config.php` dosyasını açarak MySQL bilgilerinizi tanımlayın:
+Git deposunda olmayan yerel `config.php` dosyasını oluşturup MySQL/MariaDB bilgilerinizi tanımlayın:
 
 ```php
 <?php
