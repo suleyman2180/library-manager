@@ -94,13 +94,19 @@ if($a=='get'){
 }
 
 // ---------- Tekil CRUD Endpointleri (Race Condition Çözümü) ----------
+function stock_integer($value) {
+  if (is_int($value)) return $value;
+  if (is_string($value) && preg_match('/^[0-9]+$/D', $value) && strlen($value) <= 10 && (float)$value <= 2147483647) return (int)$value;
+  return null;
+}
 if($a=='book_add'&&$post){
   $title=trim((string)($in['title']??''));
   $author=trim((string)($in['author']??''));
   if(!$title||!$author)out(400,['ok'=>0,'err'=>'Kitap adı ve yazar zorunludur']);
   $id=(int)($in['id']??(int)(microtime(true)*1000));
-  $tot=max(1,(int)($in['totalStock']??1));
-  $cur=max(0,(int)($in['currentStock']??$tot));
+  $tot=stock_integer($in['totalStock']??1);
+  $cur=stock_integer($in['currentStock']??$tot);
+  if($tot===null||$tot<1||$tot>2147483647||$cur===null||$cur!==$tot)out(400,['ok'=>0,'err'=>'Yeni kitabın toplam ve mevcut stoku aynı pozitif tam sayı olmalı']);
   $st=$pdo->prepare("INSERT INTO books (id,pos,title,author,category,isbn,total_stock,current_stock,color,year,pages,publisher) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)");
   $st->execute([$id,0,$title,$author,(string)($in['category']??'Genel'),(string)($in['isbn']??''),$tot,$cur,(string)($in['color']??'#0070f3'),(string)($in['year']??''),(int)($in['pages']??0),(string)($in['publisher']??'')]);
   out(201,['ok'=>1,'id'=>$id]);
@@ -109,17 +115,25 @@ if($a=='book_add'&&$post){
 if($a=='book_update'&&$post){
   $id=(int)($in['id']??0);
   if(!$id)out(400,['ok'=>0,'err'=>'Kitap ID zorunludur']);
-  $tot=max(1,(int)($in['totalStock']??1));
-  $st=$pdo->prepare("SELECT COUNT(*) FROM loans WHERE book_id=? AND status IN ('ACTIVE','OVERDUE')"); $st->execute([$id]); $borrowed=(int)$st->fetchColumn();
-  if($tot<$borrowed)out(400,['ok'=>0,'err'=>'Toplam stok, ödünçteki kitap sayısından az olamaz (ödünçte: '.$borrowed.')']);
-  $cur=$tot-$borrowed;
+  $title=trim((string)($in['title']??'')); $author=trim((string)($in['author']??''));
+  $tot=stock_integer($in['totalStock']??null);
+  if($title===''||$author===''||$tot===null||$tot<1||$tot>2147483647)out(400,['ok'=>0,'err'=>'Kitap adı, yazar ve geçerli pozitif toplam stok gerekli']);
   $incoming=$in['extra']??[]; if(!is_array($incoming))out(400,['ok'=>0,'err'=>'Ek alanlar JSON nesnesi olmalı']);
   foreach(['id','title','author','category','isbn','totalStock','currentStock','color','year','pages','publisher'] as $reserved)unset($incoming[$reserved]);
-  $extra=$incoming;
-  $extraJson=$extra?json_encode($extra,JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR):null;
-  $st=$pdo->prepare("UPDATE books SET title=?, author=?, category=?, isbn=?, total_stock=?, current_stock=?, color=?, year=?, pages=?, publisher=?, extra=? WHERE id=?");
-  $st->execute([trim((string)($in['title']??'')),trim((string)($in['author']??'')),(string)($in['category']??'Genel'),(string)($in['isbn']??''),$tot,$cur,(string)($in['color']??'#0070f3'),(string)($in['year']??''),(int)($in['pages']??0),(string)($in['publisher']??''),$extraJson,$id]);
-  out(200,['ok'=>1,'currentStock'=>$cur]);
+  $extraJson=$incoming?json_encode($incoming,JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR):null;
+  $pdo->beginTransaction();
+  try {
+    // The loan creation path locks this row first too. Count only after acquiring it.
+    $lock=$pdo->prepare('SELECT id FROM books WHERE id=? FOR UPDATE'); $lock->execute([$id]);
+    if($lock->fetchColumn()===false){$pdo->rollBack();out(404,['ok'=>0,'err'=>'Kitap bulunamadı']);}
+    $st=$pdo->prepare("SELECT COUNT(*) FROM loans WHERE book_id=? AND status IN ('ACTIVE','OVERDUE')"); $st->execute([$id]); $borrowed=(int)$st->fetchColumn();
+    if($tot<$borrowed){$pdo->rollBack();out(400,['ok'=>0,'err'=>'Toplam stok, ödünçteki kitap sayısından az olamaz (ödünçte: '.$borrowed.')']);}
+    $cur=$tot-$borrowed;
+    $st=$pdo->prepare("UPDATE books SET title=?, author=?, category=?, isbn=?, total_stock=?, current_stock=?, color=?, year=?, pages=?, publisher=?, extra=? WHERE id=?");
+    $st->execute([$title,$author,(string)($in['category']??'Genel'),(string)($in['isbn']??''),$tot,$cur,(string)($in['color']??'#0070f3'),(string)($in['year']??''),(int)($in['pages']??0),(string)($in['publisher']??''),$extraJson,$id]);
+    $pdo->commit();
+    out(200,['ok'=>1,'currentStock'=>$cur]);
+  } catch(Throwable $e) { if($pdo->inTransaction())$pdo->rollBack(); throw $e; }
 }
 
 if($a=='book_delete'&&$post){
@@ -154,9 +168,20 @@ if($a=='member_update'&&$post){
   if(!preg_match('/^[a-zA-Z0-9._-]{3,64}$/',$username))out(400,['ok'=>0,'err'=>'Kullanıcı adı 3-64 karakter olmalı']);
   $st=$pdo->prepare('SELECT COUNT(*) FROM members WHERE username=? AND id<>?');$st->execute([$username,$id]);if((int)$st->fetchColumn()>0)out(409,['ok'=>0,'err'=>'Bu üye kullanıcı adı zaten kullanılıyor']);
   if($password!=='' && strlen($password)<10)out(400,['ok'=>0,'err'=>'Yeni parola en az 10 karakter olmalı']);
-  $sql="UPDATE members SET name=?, email=?, phone=?, role=?, username=? WHERE id=?";
-  $args=[$name,(string)($in['email']??''),(string)($in['phone']??''),(string)($in['role']??'Genel Okuyucu'),$username,$id]; $pdo->prepare($sql)->execute($args);
-  if($password!=='')$pdo->prepare('UPDATE members SET password_hash=? WHERE id=?')->execute([password_hash($password,PASSWORD_DEFAULT),$id]);
+  $pdo->beginTransaction();
+  try {
+    $lock=$pdo->prepare('SELECT id FROM members WHERE id=? FOR UPDATE'); $lock->execute([$id]);
+    if($lock->fetchColumn()===false){$pdo->rollBack();out(404,['ok'=>0,'err'=>'Üye bulunamadı']);}
+    $sql="UPDATE members SET name=?, email=?, phone=?, role=?, username=?";
+    $args=[$name,(string)($in['email']??''),(string)($in['phone']??''),(string)($in['role']??'Genel Okuyucu'),$username];
+    if($password!==''){$sql.=', password_hash=?';$args[]=password_hash($password,PASSWORD_DEFAULT);}
+    $sql.=' WHERE id=?';$args[]=$id;
+    $pdo->prepare($sql)->execute($args); $pdo->commit();
+  } catch(PDOException $e) {
+    if($pdo->inTransaction())$pdo->rollBack();
+    if($e->getCode()==='23000')out(409,['ok'=>0,'err'=>'Bu üye kullanıcı adı zaten kullanılıyor']);
+    throw $e;
+  } catch(Throwable $e) {if($pdo->inTransaction())$pdo->rollBack();throw $e;}
   out(200,['ok'=>1]);
 }
 

@@ -110,6 +110,9 @@ class LibraryFlow(unittest.TestCase):
         self.call(admin, "get", expect=401)
         self.call(admin, "login", {"username": "admin", "password": ADMIN_PASSWORD})
         book = {"id": 101, "title": "Sentetik kitap", "author": "Test yazar", "totalStock": 3}
+        self.call(admin, "book_add", dict(book, id=102, totalStock=1, currentStock=2), expect=400)
+        self.call(admin, "book_add", dict(book, id=102, totalStock=0), expect=400)
+        self.call(admin, "book_update", dict(book, id=999), expect=404)
         self.call(admin, "book_add", book, expect=201)
         m1 = {"id": 201, "name": "Test Üye 1", "username": "fixture1", "password": MEMBER_PASSWORD}
         m2 = {"id": 202, "name": "Test Üye 2", "username": "fixture2", "password": MEMBER_PASSWORD}
@@ -128,6 +131,10 @@ class LibraryFlow(unittest.TestCase):
         self.call(admin, "book_update", dict(book, totalStock=1), expect=400)
         data = self.call(admin, "get")
         self.assertEqual((data["b"][0]["totalStock"], data["b"][0]["currentStock"]), (2, 0))
+        self.call(admin, "book_update", dict(book, title="", totalStock=2), expect=400)
+        self.call(admin, "book_update", dict(book, totalStock=2.5), expect=400)
+        self.assertEqual(self.call(admin, "get")["b"][0]["totalStock"], 2)
+        self.call(admin, "member_update", dict(m1, id=999, username="notfound"), expect=404)
         self.call(admin, "member_update", dict(m1, name="Güncellenmiş test üye", password=""))
         member_client = self.client()
         self.call(member_client, "login", {"username": m1["username"], "password": MEMBER_PASSWORD})
