@@ -141,6 +141,8 @@ class LibraryFlow(unittest.TestCase):
         portal = self.call(member_client, "get")
         self.assertEqual(portal["member"]["name"], "Güncellenmiş test üye")
         self.assertEqual([x["id"] for x in portal["loans"]], [first])
+        self.call(admin, "book_delete", {"id": 101}, expect=400)
+        self.call(admin, "member_delete", {"id": 201}, expect=400)
         self.call(admin, "loan_delete", {"id": first}, expect=400)
         for _ in range(2):
             self.call(admin, "loan_return", {"id": first})
@@ -153,6 +155,11 @@ class LibraryFlow(unittest.TestCase):
         entries = [t for t in trash if t["entity"] == "loans" and t["record_id"] == first]
         self.assertEqual(len(entries), 1)
         trash_id = entries[0]["id"]
+        # Conflict must leave both the existing record and the deleted payload intact.
+        self.sql("""$p=pdo(); $p->prepare("INSERT INTO loans(id,book_id,member_id,status) VALUES(?,101,201,'RETURNED')")->execute([""" + repr(first) + "]);")
+        self.call(admin, "trash_restore", {"id": trash_id}, expect=409)
+        self.assertEqual(len([t for t in self.call(admin, "trash_list")["items"] if t["id"] == trash_id]), 1)
+        self.sql("$p=pdo(); $p->prepare('DELETE FROM loans WHERE id=?')->execute([" + repr(first) + "]);")
         self.call(admin, "trash_restore", {"id": trash_id})
         self.call(admin, "trash_restore", {"id": trash_id}, expect=404)
         data = self.call(admin, "get")

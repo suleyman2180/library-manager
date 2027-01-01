@@ -52,33 +52,49 @@ if($a==='get' && !empty($_SESSION['mid'])){
 }
 $me=me($S);if(!$me)out(401,['ok'=>0]);
 function trash_record(PDO $pdo, string $entity, $id, string $label): void {
-  if(!in_array($entity,['books','members','loans','admins'],true)) throw new RuntimeException('Unsupported trash entity');
-  $st=$pdo->prepare("SELECT * FROM {$entity} WHERE id=? LIMIT 1"); $st->execute([$id]); $row=$st->fetch(PDO::FETCH_ASSOC);
-  if(!$row) out(404,['ok'=>0,'err'=>'Kayıt bulunamadı']);
-  $pdo->prepare('INSERT INTO trash (entity,record_id,label,payload) VALUES (?,?,?,?)')->execute([$entity,(string)$id,substr($label,0,255),json_encode($row,JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR)]);
-  $pdo->prepare("DELETE FROM {$entity} WHERE id=?")->execute([$id]);
+  if(!in_array($entity,['books','members','loans','admins'],true))throw new RuntimeException('Unsupported trash entity');
+  $pdo->beginTransaction();
+  try{
+    $st=$pdo->prepare("SELECT * FROM {$entity} WHERE id=? FOR UPDATE");$st->execute([$id]);$row=$st->fetch(PDO::FETCH_ASSOC);
+    if(!$row){$pdo->rollBack();out(404,['ok'=>0,'err'=>'Kayıt bulunamadı']);}
+    // The same book/member row is locked by loan_create; recheck inside the lock.
+    if($entity==='books'||$entity==='members'){
+      $column=$entity==='books'?'book_id':'member_id';
+      $st=$pdo->prepare("SELECT COUNT(*) FROM loans WHERE {$column}=? AND status IN ('ACTIVE','OVERDUE')");$st->execute([$id]);
+      if((int)$st->fetchColumn()>0){$pdo->rollBack();out(400,['ok'=>0,'err'=>'Aktif ödünç ilişkisi olan kayıt silinemez']);}
+    }
+    if($entity==='loans'&&$row['status']!=='RETURNED'){$pdo->rollBack();out(400,['ok'=>0,'err'=>'Aktif ödünç kayıtları silinemez.']);}
+    $pdo->prepare('INSERT INTO trash (entity,record_id,label,payload) VALUES (?,?,?,?)')->execute([$entity,(string)$id,substr($label,0,255),json_encode($row,JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR)]);
+    $pdo->prepare("DELETE FROM {$entity} WHERE id=?")->execute([$id]);
+    $pdo->commit();
+  }catch(Throwable $e){if($pdo->inTransaction())$pdo->rollBack();throw $e;}
 }
 if($a==='trash_list'){
   $rows=$pdo->query('SELECT id,entity,record_id,label,deleted_at FROM trash ORDER BY deleted_at DESC,id DESC LIMIT 300')->fetchAll(PDO::FETCH_ASSOC);
   out(200,['ok'=>1,'items'=>$rows]);
 }
 if($a==='trash_restore'&&$post){
-  $tid=(int)($in['id']??0); if(!$tid)out(400,['ok'=>0,'err'=>'Çöp kutusu kaydı gerekli']);
-  $st=$pdo->prepare('SELECT * FROM trash WHERE id=? LIMIT 1'); $st->execute([$tid]); $t=$st->fetch(PDO::FETCH_ASSOC);
-  if(!$t)out(404,['ok'=>0,'err'=>'Çöp kutusu kaydı bulunamadı']);
-  $entity=$t['entity']; if(!in_array($entity,['books','members','loans','admins'],true))out(400,['ok'=>0,'err'=>'Geçersiz kayıt türü']);
-  $row=json_decode($t['payload'],true); if(!is_array($row)||!isset($row['id']))out(500,['ok'=>0,'err'=>'Yedek kayıt okunamadı']);
-  $exists=$pdo->prepare("SELECT COUNT(*) FROM {$entity} WHERE id=?"); $exists->execute([$row['id']]);
-  if((int)$exists->fetchColumn()>0)out(409,['ok'=>0,'err'=>'Aynı ID mevcut; mevcut kayıtla çakışıyor.']);
-  try {
-    $columns=[]; foreach($pdo->query("SHOW COLUMNS FROM {$entity}") as $c)$columns[$c['Field']]=true;
-    $row=array_intersect_key($row,$columns); $names=array_keys($row);
-    if(!$names)out(400,['ok'=>0,'err'=>'Geri yüklenecek alan bulunamadı']);
-    $quoted=array_map(fn($n)=>'`'.$n.'`',$names); $marks=array_fill(0,count($names),'?');
+  $tid=(int)($in['id']??0);if(!$tid)out(400,['ok'=>0,'err'=>'Çöp kutusu kaydı gerekli']);
+  $pdo->beginTransaction();
+  try{
+    $st=$pdo->prepare('SELECT * FROM trash WHERE id=? FOR UPDATE');$st->execute([$tid]);$t=$st->fetch(PDO::FETCH_ASSOC);
+    if(!$t){$pdo->rollBack();out(404,['ok'=>0,'err'=>'Çöp kutusu kaydı bulunamadı']);}
+    $entity=$t['entity'];if(!in_array($entity,['books','members','loans','admins'],true)){$pdo->rollBack();out(400,['ok'=>0,'err'=>'Geçersiz kayıt türü']);}
+    $row=json_decode($t['payload'],true);if(!is_array($row)||!isset($row['id'])){$pdo->rollBack();out(500,['ok'=>0,'err'=>'Yedek kayıt okunamadı']);}
+    $exists=$pdo->prepare("SELECT COUNT(*) FROM {$entity} WHERE id=?");$exists->execute([$row['id']]);
+    if((int)$exists->fetchColumn()>0){$pdo->rollBack();out(409,['ok'=>0,'err'=>'Aynı ID mevcut; mevcut kayıtla çakışıyor.']);}
+    $columns=[];foreach($pdo->query("SHOW COLUMNS FROM {$entity}") as $c)$columns[$c['Field']]=true;
+    $row=array_intersect_key($row,$columns);$names=array_keys($row);
+    if(!$names){$pdo->rollBack();out(400,['ok'=>0,'err'=>'Geri yüklenecek alan bulunamadı']);}
+    $quoted=array_map(fn($n)=>'`'.$n.'`',$names);$marks=array_fill(0,count($names),'?');
     $pdo->prepare('INSERT INTO `'.$entity.'` ('.implode(',',$quoted).') VALUES ('.implode(',',$marks).')')->execute(array_values($row));
     $pdo->prepare('DELETE FROM trash WHERE id=?')->execute([$tid]);
-  } catch(PDOException $e) { if($e->getCode()==='23000')out(409,['ok'=>0,'err'=>'Kullanıcı adı veya benzersiz alan başka bir kayıtta kullanılıyor.']); throw $e; }
-  out(200,['ok'=>1,'entity'=>$entity]);
+    $pdo->commit();out(200,['ok'=>1,'entity'=>$entity]);
+  }catch(PDOException $e){
+    if($pdo->inTransaction())$pdo->rollBack();
+    if($e->getCode()==='23000')out(409,['ok'=>0,'err'=>'Kullanıcı adı veya benzersiz alan başka bir kayıtta kullanılıyor.']);
+    throw $e;
+  }catch(Throwable $e){if($pdo->inTransaction())$pdo->rollBack();throw $e;}
 }
 if($a=='get'){
   $is_default_password = false;
