@@ -49,8 +49,12 @@ jobs:
         with:
           php-version: '8.3'
           extensions: pdo_mysql
-      - name: Synthetic API integration tests
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Synthetic API and actual Chromium record flows
         env:
+          CHROME_BIN: /usr/bin/google-chrome
           DB_HOST: 127.0.0.1
           DB_PORT: ${{ job.services.mariadb.ports[3306] }}
           DB_NAME: fihrist_ci_test

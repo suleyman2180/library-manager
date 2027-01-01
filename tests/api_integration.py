@@ -46,8 +46,10 @@ class LibraryFlow(unittest.TestCase):
         cls.tmp = tempfile.TemporaryDirectory(prefix="fihrist-test-")
         cls.addClassCleanup(cls.tmp.cleanup)
         web = pathlib.Path(cls.tmp.name)
-        for name in ("api.php", "db.php"):
+        for name in ("api.php", "db.php", "index.html"):
             shutil.copy2(ROOT / name, web / name)
+        for dirname in ("js", "css"):
+            shutil.copytree(ROOT / dirname, web / dirname)
         (web / "config.php").write_text(
             "<?php return json_decode(getenv('FIHRIST_TEST_CONFIG'), true);\n"
         )
@@ -193,6 +195,9 @@ class LibraryFlow(unittest.TestCase):
         imported = [b for b in books if b["isbn"] == item["isbn"]]
         self.assertEqual(len(imported), 1)
         self.assertEqual((imported[0]["totalStock"], imported[0]["currentStock"]), (4, 4))
+        if os.environ.get("CHROME_BIN"):
+            subprocess.run(["node", str(ROOT / "tests/browser.mjs"), self.base, ADMIN_PASSWORD],
+                           check=True, timeout=120)
 
 
 if __name__ == "__main__":
