@@ -22,13 +22,12 @@
     let activeLoanFilter = 'ALL';
 
     // Save State (sunucuya yazar)
-    function saveState() {
-      updateMetrics();
-      fillCats();
-      refreshCharts();
-      fetch('api.php?a=save', { ...J, body: JSON.stringify({ u: appState.members, b: appState.books, l: appState.loans, s: appState.settings, theme: document.documentElement.classList.contains('dark') ? 'dark' : 'light' }) })
-        .then(x => { if (x.status === 401) showLogin(); else if (!x.ok) throw 0; })
-        .catch(() => showToast('Kayıt başarısız! Bağlantıyı kontrol edin.', 'error'));
+    async function saveState(settings = appState.settings) {
+      try {
+        const result=await api('save',{s:settings,theme:document.documentElement.classList.contains('dark')?'dark':'light'});
+        if(!result.ok){showToast(result.j.err||'Ayarlar kaydedilemedi.','error');return false;}
+        return true;
+      }catch(e){showToast('Ayarlar kaydedilemedi; bağlantıyı kontrol edin.','error');return false;}
     }
 
     // Tab Navigation Switcher
@@ -409,19 +408,15 @@
       showToast('Kitap başarıyla teslim alındı ve stok güncellendi.', 'success');
     }
 
-    function extendLoanDate(loanId) {
-      const loan = appState.loans.find(l => l.id === loanId);
-      if (!loan) return;
-
-      const current = new Date(loan.dueDate);
-      current.setDate(current.getDate() + 7);
-      loan.dueDate = current.toISOString().split('T')[0];
-
-      if (loan.status === 'OVERDUE') loan.status = 'ACTIVE';
-
-      saveState();
-      renderLoansTable();
-      showToast('Teslim tarihi 7 gün süreyle uzatıldı.', 'info');
+    async function extendLoanDate(loanId) {
+      const loan=appState.loans.find(l=>l.id===loanId);
+      if(!loan||loan.status==='RETURNED')return;
+      try{
+        const r=await api('loan_extend',{id:loanId,expectedDueDate:loan.dueDate});
+        if(!r.ok){showToast(r.j.err||'Teslim tarihi uzatılamadı.','error');return;}
+        if(!await refreshRecords()){showToast('Tarih uzatıldı; güncel listeyi almak için sayfayı yenileyin.','error');return;}
+        showToast('Teslim tarihi 7 gün süreyle uzatıldı.','info');
+      }catch(e){showToast('Teslim tarihi doğrulanamadı; listeyi yenileyin.','error');}
     }
 
     // Members Directory Render Logic
@@ -1186,27 +1181,15 @@
       const iMsg = document.getElementById('isbndbKeyMsg');
       if (iMsg) iMsg.innerText = hasIsbndbKey ? '✓ ISBNdb Anahtarı aktif.' : 'Anahtar girilmemiş.';
     }
-    function saveSettings() {
-      appState.settings = {};
-      Object.entries(SET).forEach(([k, id]) => { appState.settings[k] = document.getElementById(id).value.trim(); });
-      applyBrand(appState.settings.name, appState.settings.slogan);
-      saveState();
-      showToast('Ayarlar kaydedildi.', 'success');
+    async function saveSettings() {
+      const settings={};
+      Object.entries(SET).forEach(([k,id])=>{settings[k]=document.getElementById(id).value.trim();});
+      if(!await saveState(settings))return;
+      appState.settings=settings;
+      applyBrand(settings.name,settings.slogan);
+      showToast('Ayarlar kaydedildi.','success');
     }
 
-    function resetDataToDefault() {
-      if (!confirm('Tüm kitap, üye ve ödünç kayıtları silinecek. Emin misiniz?')) return;
-      const st = appState.settings;
-      appState = JSON.parse(JSON.stringify(emptyData));
-      appState.settings = st;
-      saveState();
-      renderBooks();
-      renderLoansTable();
-      renderMembers();
-      showToast('Tüm veriler silindi.', 'info');
-    }
-
-    // ===== Sunucu bağlantısı, giriş ve yöneticiler =====
     let admins = [], me = null, currentMember = null;
     const esc = t => String(t ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
     function openSidebar() { document.getElementById('sidebar').classList.add('open'); }

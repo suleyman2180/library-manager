@@ -272,6 +272,22 @@ if($a==='loan_update'&&$post){
   if($return!==''&&!preg_match('/^\\d{4}-\\d{2}-\\d{2}$/',$return))out(400,['ok'=>0,'err'=>'Geçerli iade tarihi girin']);
   $pdo->prepare('UPDATE loans SET issue_date=?,due_date=?,return_date=? WHERE id=?')->execute([$issue,$due,$return!==''?$return:null,$id]); out(200,['ok'=>1]);
 }
+if($a==='loan_extend'&&$post){
+  $id=trim((string)($in['id']??''));$expected=(string)($in['expectedDueDate']??'');
+  if($id===''||!preg_match('/^\d{4}-\d{2}-\d{2}$/D',$expected))out(400,['ok'=>0,'err'=>'Ödünç kaydı ve geçerli tarih gerekli']);
+  $pdo->beginTransaction();
+  try{
+    $st=$pdo->prepare('SELECT due_date,status FROM loans WHERE id=? FOR UPDATE');$st->execute([$id]);$loan=$st->fetch();
+    if(!$loan){$pdo->rollBack();out(404,['ok'=>0,'err'=>'Ödünç kaydı bulunamadı']);}
+    if(!in_array($loan['status'],['ACTIVE','OVERDUE'],true)||$loan['due_date']!==$expected){$pdo->rollBack();out(409,['ok'=>0,'err'=>'Ödünç tarihi veya durumu değişmiş; listeyi yenileyin']);}
+    $date=DateTimeImmutable::createFromFormat('!Y-m-d',$expected);
+    if(!$date||$date->format('Y-m-d')!==$expected){$pdo->rollBack();out(400,['ok'=>0,'err'=>'Geçersiz ödünç tarihi']);}
+    $due=$date->modify('+7 days')->format('Y-m-d');
+    $status=$due<date('Y-m-d')?'OVERDUE':'ACTIVE';
+    $pdo->prepare('UPDATE loans SET due_date=?,status=? WHERE id=?')->execute([$due,$status,$id]);
+    $pdo->commit();out(200,['ok'=>1,'dueDate'=>$due,'status'=>$status]);
+  }catch(Throwable $e){if($pdo->inTransaction())$pdo->rollBack();throw $e;}
+}
 if($a==='loan_delete'&&$post){
   $id=trim((string)($in['id']??'')); if($id==='')out(400,['ok'=>0,'err'=>'Ödünç ID gerekli']);
   $st=$pdo->prepare('SELECT status,book_id,member_id FROM loans WHERE id=?');$st->execute([$id]);$row=$st->fetch(PDO::FETCH_ASSOC);
@@ -313,15 +329,16 @@ if($a==='backup' && ($_SERVER['REQUEST_METHOD'] ?? 'GET')==='GET'){
   echo json_encode(['app'=>'Fihrist','version'=>1,'createdAt'=>date(DATE_ATOM),'books'=>read_table('books'),'members'=>read_table('members'),'loans'=>read_table('loans'),'settings'=>$S['settings'],'theme'=>$S['theme']],JSON_UNESCAPED_UNICODE|JSON_PRETTY_PRINT); exit;
 }
 if($a=='save'&&$post){
+  // An older tab may contain stale loans or deleted rows. Reject its snapshot;
+  // only settings use this endpoint now. Imports use book_batch.
+  if(array_key_exists('u',$in)||array_key_exists('b',$in)||array_key_exists('l',$in))
+    out(409,['ok'=>0,'err'=>'Eski kayıt biçimi desteklenmiyor. Sayfayı yenileyin.']);
   $pdo->beginTransaction();
   try{
-    if(isset($in['u'])&&is_array($in['u']))sync_table('members',$in['u']);
-    if(isset($in['b'])&&is_array($in['b']))sync_table('books',$in['b']);
-    if(isset($in['l'])&&is_array($in['l']))sync_table('loans',$in['l']);
     if(isset($in['s'])&&is_array($in['s']))kv_set('app_settings',json_encode($in['s'],JSON_UNESCAPED_UNICODE));
-    kv_set('theme',(($in['theme']??'')=='light')?'light':'dark');
+    if(array_key_exists('theme',$in))kv_set('theme',($in['theme']==='light')?'light':'dark');
     $pdo->commit();
-  }catch(Throwable $e){$pdo->rollBack();throw $e;}
+  }catch(Throwable $e){if($pdo->inTransaction())$pdo->rollBack();throw $e;}
   out(200,['ok'=>1]);
 }
 if($a=='admin_save'&&$post){

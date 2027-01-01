@@ -43,7 +43,7 @@ function browser(initial, respond) {
 const initial = {
   books:[{id:101,title:'Test',totalStock:3,currentStock:0}],
   members:[{id:201,name:'Üye',activeLoans:2}],
-  loans:[{id:'LN-1',bookId:101,memberId:201,status:'ACTIVE'}],settings:{}
+  loans:[{id:'LN-1',bookId:101,memberId:201,status:'ACTIVE',dueDate:'2027-01-01'}],settings:{}
 };
 
 test('repeated return refreshes authoritative records and never writes a full snapshot', async () => {
@@ -110,4 +110,19 @@ test('catalog batch uses quantity-only payload and retries a lost response with 
   assert.match(batches[0].body.operationId,/^[a-f0-9]{32}$/);
   assert.equal(batches[0].body.items[0].quantity,2);
   assert.equal(page.calls.some(c=>c.action==='save'),false);
+});
+
+test('extension is delegated to server, not an overwrite of the cached loan snapshot',async()=>{
+  const updated=structuredClone(initial);updated.loans[0].dueDate='2027-01-08';
+  const page=browser(initial,async action=>({status:200,data:action==='get'?{role:'admin',b:updated.books,u:updated.members,l:updated.loans}:{ok:1}}));
+  await page.run("extendLoanDate('LN-1')");
+  assert.deepEqual(page.calls.map(c=>c.action),['loan_extend','get']);
+  assert.equal(page.state().loans[0].dueDate,'2027-01-08');
+});
+
+test('settings save does not transmit catalog, member or loan snapshots',async()=>{
+  const page=browser(initial,async()=>({status:200,data:{ok:1}}));
+  await page.run("saveState()");
+  const body=page.calls.find(c=>c.action==='save').body;
+  assert.deepEqual(Object.keys(body).sort(),['s','theme']);
 });
