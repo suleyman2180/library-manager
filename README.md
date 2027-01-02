@@ -1,3 +1,13 @@
+<!-- SerUP brand -->
+<p align="center">
+  <a href="https://serup.com.tr/">
+    <img src="assets/brand/serup-badge.png" width="72" height="72" alt="SerUP amblemi">
+  </a>
+  <br>
+  <strong><a href="https://serup.com.tr/">SerUP</a></strong>
+</p>
+<!-- /SerUP brand -->
+
 # 📚 Fihrist - Kütüphane Yönetim Sistemi
 
 [![Lisans: MIT](https://img.shields.io/badge/Lisans-MIT-blue.svg)](LICENSE)
@@ -135,3 +145,4 @@ GitHub Actions, Linux/PHP ve Node.js yanında yalnızca test için oluşturulan 
 ## 📄 Lisans
 
 Bu proje [MIT Lisansı](LICENSE) ile lisanslanmıştır.
+
